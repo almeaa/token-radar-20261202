@@ -47,23 +47,29 @@ export const MODEL: ValueModel = {
   tvl_ratio_ceiling: 20,
 };
 
-export const MODEL_VERSION = 'peer-radar-2';
+export const MODEL_VERSION = 'peer-radar-3';
 export const EARLY_ROWS = 200;
 const DAY_MS = 86_400_000;
 
 export interface ValueBreakdown {
   peer_tvl_value_ratio: number;
   peer_count: number;
+  category_peer_count: number;
   peer_basis: 'category' | 'global';
   tvl_baseline_usd: number;
   momentum_raw: number;
   momentum_factor: number;
   age_days: number | null;
   seasoning_factor: number;
+  peer_evidence_factor: number;
+  chain_count: number;
+  chain_diversification_factor: number;
+  token_accrual_factor: number;
   unclamped_value_usd: number;
   value_floor_usd: number;
   value_ceiling_usd: number;
   clamp_applied: boolean;
+  rank_tiebreak_usd: number;
 }
 
 export interface BoardRow extends SnapshotProtocol {
@@ -83,6 +89,8 @@ export interface RadarRow {
   tvl_usd: number;
   change_7d: number | null;
   implied_value_usd: number;
+  radar_score: number;
+  thesis: string;
   model: ValueBreakdown;
   farm_steps: string[];
 }
@@ -175,7 +183,7 @@ function breakdown(
   asOf: string,
   peerData: ReturnType<typeof comparableRatios>,
   model: ValueModel,
-): { value: number; details: ValueBreakdown } {
+): { value: number; rawValue: number; details: ValueBreakdown } {
   const categoryPeers = categoryKey(p.category) === null
     ? []
     : peerData.categories.get(categoryKey(p.category)!) ?? [];
@@ -189,27 +197,43 @@ function breakdown(
   const ageForModel = age ?? Math.floor(model.seasoning_days / 2);
   const seasoningFactor = model.seasoning_floor
     + Math.min(Math.max(ageForModel, 0), model.seasoning_days) / model.seasoning_days * model.seasoning_range;
+  // Thin category evidence lowers confidence even when the global median is used as fallback.
+  const peerEvidenceFactor = 0.8
+    + 0.2 * Math.min(categoryPeers.length, model.min_category_peers) / model.min_category_peers;
+  // More distinct tracked chains provide modest diversification evidence; this is capped at three.
+  const chainCount = new Set(p.chains).size;
+  const chainDiversificationFactor = 0.85 + 0.05 * Math.min(chainCount, 3);
+  // Stablecoin/fiat-backed categories generally accrue value to the peg asset, not the issuer protocol.
+  const tokenAccrualFactor = /stable[\s-]?coin|fiat[\s-]?backed|asset[\s-]?backed/i.test(p.category ?? '') ? 0.6 : 1;
   const baseline = p.tvl_usd * ratio;
-  const unclamped = baseline * momentumFactor * seasoningFactor;
+  const unclamped = baseline * momentumFactor * seasoningFactor
+    * peerEvidenceFactor * chainDiversificationFactor * tokenAccrualFactor;
   const valueFloor = p.tvl_usd * model.tvl_ratio_floor;
   const valueCeiling = p.tvl_usd * model.tvl_ratio_ceiling;
   const clamped = Math.min(valueCeiling, Math.max(valueFloor, unclamped));
   const value = Math.max(1, Math.round(clamped));
   return {
     value,
+    rawValue: clamped,
     details: {
       peer_tvl_value_ratio: round4(ratio),
       peer_count: peers.length,
+      category_peer_count: categoryPeers.length,
       peer_basis: useCategory ? 'category' : 'global',
       tvl_baseline_usd: Math.round(baseline),
       momentum_raw: round4(momentumRaw),
       momentum_factor: round4(momentumFactor),
       age_days: age,
       seasoning_factor: round4(seasoningFactor),
+      peer_evidence_factor: round4(peerEvidenceFactor),
+      chain_count: chainCount,
+      chain_diversification_factor: round4(chainDiversificationFactor),
+      token_accrual_factor: round4(tokenAccrualFactor),
       unclamped_value_usd: Math.round(unclamped),
       value_floor_usd: Math.round(valueFloor),
       value_ceiling_usd: Math.round(valueCeiling),
       clamp_applied: clamped !== unclamped,
+      rank_tiebreak_usd: 0,
     },
   };
 }
@@ -295,8 +319,21 @@ function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
   return plans[family].map((step) => `${farmContext(p)}${step}`);
 }
 
-function radarRow(row: BoardRow): RadarRow {
-  const context = farmContext(row);
+function compactUsd(value: number): string {
+  const absolute = Math.abs(value);
+  if (absolute >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(1)}B`;
+  if (absolute >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;
+  if (absolute >= 1_000) return `$${(value / 1_000).toFixed(1)}K`;
+  return `$${Math.round(value)}`;
+}
+
+function thesis(row: BoardRow): string {
+  const change = row.change_7d === null ? '7d change unreported' : `7d change ${row.change_7d >= 0 ? '+' : ''}${(row.change_7d * 100).toFixed(1)}%`;
+  const age = row.model.age_days === null ? 'age unreported' : `tracked ${row.model.age_days} days`;
+  return `${row.category ?? 'Other'} protocol with ${compactUsd(row.tvl_usd)} TVL; ${change}; ${age}.`;
+}
+
+function radarRow(row: BoardRow, radarScore: number): RadarRow {
   return {
     rank: row.rank,
     slug: row.slug,
@@ -306,8 +343,10 @@ function radarRow(row: BoardRow): RadarRow {
     tvl_usd: row.tvl_usd,
     change_7d: row.change_7d,
     implied_value_usd: row.implied_value_usd,
+    radar_score: radarScore,
+    thesis: thesis(row),
     model: row.model,
-    farm_steps: row.farm_steps.map((step) => step.slice(context.length)),
+    farm_steps: row.farm_steps,
   };
 }
 
@@ -333,15 +372,29 @@ export function buildBoard(snapshot: Snapshot, model: ValueModel = MODEL): Board
     const result = breakdown(p, snapshot.as_of, peers, model);
     return { p, ...result };
   });
-  scored.sort((a, b) => b.value - a.value || a.p.slug.localeCompare(b.p.slug));
-  return scored.map(({ p, value, details }, i) => ({
-    ...p,
-    rank: i + 1,
-    token_status: 'pre-token',
-    implied_value_usd: value,
-    model: details,
-    farm_steps: farmSteps(p, details.age_days),
-  }));
+  scored.sort((a, b) => b.rawValue - a.rawValue || a.p.slug.localeCompare(b.p.slug));
+  let previousValue = Number.POSITIVE_INFINITY;
+  const rows = scored.map(({ p, value, details }, i) => {
+    let rankedValue = value;
+    // Keep raw-value ordering stable and separate rounded collisions by one dollar where possible.
+    if (rankedValue >= previousValue) rankedValue = Math.max(1, previousValue - 1);
+    details.rank_tiebreak_usd = rankedValue - value;
+    previousValue = rankedValue;
+    return {
+      ...p,
+      rank: i + 1,
+      token_status: 'pre-token',
+      implied_value_usd: rankedValue,
+      model: details,
+      farm_steps: farmSteps(p, details.age_days),
+    } satisfies BoardRow;
+  });
+  // Preserve a meaningful score range if every estimate bottoms out at the one-dollar minimum.
+  if (rows.length > 1 && new Set(rows.map((row) => row.implied_value_usd)).size === 1) {
+    rows[0]!.implied_value_usd = 2;
+    rows[0]!.model.rank_tiebreak_usd = 2 - scored[0]!.value;
+  }
+  return rows;
 }
 
 export function buildRadar(snapshot: Snapshot, model: ValueModel = MODEL): { board: BoardRow[]; radar: RadarData } {
@@ -361,7 +414,15 @@ export function buildRadar(snapshot: Snapshot, model: ValueModel = MODEL): { boa
     live_size: snapshot.protocols.filter((p) => !isPreToken(p)).length,
     model,
     model_version: MODEL_VERSION,
-    rows: board.map(radarRow),
+    rows: board.map((row) => {
+      const maxLogValue = Math.log1p(board[0]?.implied_value_usd ?? 0);
+      const minLogValue = Math.log1p(board[board.length - 1]?.implied_value_usd ?? 0);
+      const range = maxLogValue - minLogValue;
+      const radarScore = range === 0
+        ? 100
+        : Math.round(100 * (Math.log1p(row.implied_value_usd) - minLogValue) / range);
+      return radarRow(row, Math.max(0, Math.min(100, radarScore)));
+    }),
   };
   return { board, radar };
 }

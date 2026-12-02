@@ -26,10 +26,11 @@
   function money(value) {
     if (!Number.isFinite(value)) return '—';
     var abs = Math.abs(value);
-    if (abs >= 1e9) return '$' + (value / 1e9).toFixed(2) + 'B';
-    if (abs >= 1e6) return '$' + (value / 1e6).toFixed(1) + 'M';
-    if (abs >= 1e3) return '$' + (value / 1e3).toFixed(0) + 'K';
-    return '$' + Math.round(value).toLocaleString('en-US');
+    var sign = value < 0 ? '-' : '';
+    if (abs >= 1e9) return sign + '$' + (abs / 1e9).toFixed(2) + 'B';
+    if (abs >= 1e6) return sign + '$' + (abs / 1e6).toFixed(1) + 'M';
+    if (abs >= 1e3) return sign + '$' + (abs / 1e3).toFixed(0) + 'K';
+    return sign + '$' + Math.round(abs).toLocaleString('en-US');
   }
   function percent(value) {
     if (value === null || value === undefined) return '—';
@@ -227,12 +228,11 @@
     var head = node('thead');
     var heading = node('tr');
     [sortableHeader('Rank', 'rank'), node('th', '', 'Protocol'), node('th', '', 'Category'), node('th', '', 'Chains'),
-      sortableHeader('TVL', 'tvl'), sortableHeader('7d change', 'change'), sortableHeader('Implied value', 'value'), node('th', '', 'Relative score')
+      sortableHeader('TVL', 'tvl'), sortableHeader('7d change', 'change'), sortableHeader('Implied value', 'value'), node('th', '', 'Radar score')
     ].forEach(function (cell) { heading.appendChild(cell); });
     head.appendChild(heading);
     table.appendChild(head);
     var body = node('tbody');
-    var maxValue = Math.max.apply(null, data.rows.map(function (row) { return row.implied_value_usd; }));
     list.forEach(function (row) {
       var tr = node('tr');
       tr.tabIndex = 0;
@@ -257,10 +257,10 @@
       var score = node('div', 'score');
       var track = node('span', 'score-track');
       var fill = node('span', 'score-fill');
-      fill.style.width = Math.max(2, row.implied_value_usd / maxValue * 100) + '%';
+      fill.style.width = Math.max(2, row.radar_score) + '%';
       track.appendChild(fill);
       score.appendChild(track);
-      score.appendChild(node('span', 'score-text', (row.implied_value_usd / maxValue * 100).toFixed(0)));
+      score.appendChild(node('span', 'score-text', String(row.radar_score)));
       scoreCell.appendChild(score);
       tr.appendChild(scoreCell);
       body.appendChild(tr);
@@ -282,10 +282,10 @@
   function method() {
     var section = node('section', 'method');
     var description = node('div');
-    description.appendChild(node('h2', '', 'How the radar estimates value'));
-    description.appendChild(node('p', '', 'The median market-cap-to-TVL ratio from live token protocols sets the baseline. A category median is used when peer coverage is sufficient; otherwise the global live median is used. Seven-day momentum and listing age make limited adjustments. This is a market-cap proxy for fully diluted value, not a price target.'));
+    description.appendChild(node('h2', '', 'Reading the radar'));
+    description.appendChild(node('p', '', 'Radar score (0–100) is a log-scaled relative signal, not a probability. Value starts from live market-cap / TVL peers, then adjusts for momentum, age, category evidence, tracked-chain breadth and token-value accrual; it is a proxy, not a price target.'));
     section.appendChild(description);
-    section.appendChild(node('div', 'formula', 'TVL × peer ratio × momentum factor × seasoning factor; bounded between ' + ratio(data.model.tvl_ratio_floor) + ' and ' + ratio(data.model.tvl_ratio_ceiling) + ' of TVL.'));
+    section.appendChild(node('div', 'formula', 'TVL × peer ratio × momentum × age × peer evidence × chain breadth × accrual; bounded to ' + ratio(data.model.tvl_ratio_floor) + '–' + ratio(data.model.tvl_ratio_ceiling) + ' of TVL.'));
     return section;
   }
   function stat(label, value) {
@@ -320,6 +320,7 @@
     titleBlock.appendChild(node('div', 'eyebrow', row.category || 'Other'));
     titleBlock.appendChild(node('h1', 'detail-title', row.name));
     titleBlock.appendChild(node('p', 'detail-sub', row.chains.join(', ') || 'Chains not recorded'));
+    titleBlock.appendChild(node('p', 'thesis', row.thesis));
     title.appendChild(titleBlock);
     title.appendChild(node('span', 'detail-rank', 'RANK ' + row.rank + ' / ' + data.board_size));
     page.appendChild(title);
@@ -331,7 +332,8 @@
       ['Total value locked', money(row.tvl_usd)],
       ['Seven-day change', percent(row.change_7d)],
       ['Listed age', row.model.age_days === null ? 'Not recorded' : number(row.model.age_days) + ' days'],
-      ['Tracked chain count', number(row.chains.length)],
+      ['Tracked chain count', number(row.model.chain_count)],
+      ['Radar score', number(row.radar_score) + ' / 100'],
       ['Implied value', money(row.implied_value_usd)],
       ['Watchlist status', watchlist.has(row.slug) ? 'On watchlist' : 'Early radar']
     ].forEach(function (item) { stats.appendChild(stat(item[0], item[1])); });
@@ -343,16 +345,22 @@
     [
       ['Comparable basis', row.model.peer_basis + ' median'],
       ['Comparable protocols', number(row.model.peer_count)],
+      ['Same-category peers', number(row.model.category_peer_count)],
       ['Peer market-cap / TVL', ratio(row.model.peer_tvl_value_ratio)],
       ['TVL baseline', money(row.model.tvl_baseline_usd)],
       ['Momentum factor', ratio(row.model.momentum_factor)],
       ['Seasoning factor', ratio(row.model.seasoning_factor)],
+      ['Peer-evidence factor', ratio(row.model.peer_evidence_factor)],
+      ['Tracked chains', number(row.model.chain_count)],
+      ['Chain-diversification factor', ratio(row.model.chain_diversification_factor)],
+      ['Token-accrual factor', ratio(row.model.token_accrual_factor)],
       ['Before sanity bound', money(row.model.unclamped_value_usd)],
       ['Bound applied', row.model.clamp_applied ? 'Yes' : 'No'],
+      ['Rank tie-break adjustment', money(row.model.rank_tiebreak_usd)],
       ['Model estimate', money(row.implied_value_usd)]
     ].forEach(function (item) { rows.appendChild(breakdownRow(item[0], item[1])); });
     valueCard.appendChild(rows);
-    valueCard.appendChild(node('p', 'model-note', 'A live market-cap-to-TVL median stands in for FDV because the snapshot does not contain fully diluted valuations. Momentum is capped at ±' + (data.model.momentum_cap * 100).toFixed(0) + '%, seasoning uses listing age, and the final estimate is kept within the model bounds.'));
+    valueCard.appendChild(node('p', 'model-note', 'A live market-cap-to-TVL median stands in for FDV because the snapshot has no fully diluted valuations. Momentum is capped at ±' + (data.model.momentum_cap * 100).toFixed(0) + '%; age, peer evidence, chain breadth and category-level token accrual are disclosed above.'));
     grid.appendChild(valueCard);
     var plan = node('section', 'card plan');
     plan.appendChild(node('h2', '', 'Field plan  /  actions, indicative costs and time'));
