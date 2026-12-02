@@ -47,7 +47,7 @@ export const MODEL: ValueModel = {
   tvl_ratio_ceiling: 20,
 };
 
-export const MODEL_VERSION = 'peer-radar-3';
+export const MODEL_VERSION = 'peer-radar-4';
 export const EARLY_ROWS = 200;
 const DAY_MS = 86_400_000;
 
@@ -193,7 +193,10 @@ function breakdown(
   const ratio = median(peers.map((peer) => peer.ratio));
   const age = ageDays(asOf, p.listed_at);
   const momentumRaw = p.change_7d ?? 0;
-  const momentumFactor = 1 + Math.max(-model.momentum_cap, Math.min(model.momentum_cap, momentumRaw));
+  const momentumSignal = momentumRaw < 0
+    ? Math.max(-1, momentumRaw / 60)
+    : Math.min(1, momentumRaw / 120);
+  const momentumFactor = 1 + model.momentum_cap * momentumSignal;
   const ageForModel = age ?? Math.floor(model.seasoning_days / 2);
   const seasoningFactor = model.seasoning_floor
     + Math.min(Math.max(ageForModel, 0), model.seasoning_days) / model.seasoning_days * model.seasoning_range;
@@ -270,21 +273,21 @@ function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
       `Add about $${amount} split evenly across the protocol's main paired assets on ${chain}; allow roughly ${setupGas} for approval and deposit over 20 minutes.`,
       `Make 3 swaps of about $25 each through separate listed pools on ${chain}; budget about $2–$10 in gas and 15 minutes weekly for 3 weeks.`,
       `Review pool fees and impermanent-loss exposure, then rebalance the same position once; allow $2–$10 for gas and 15 minutes after 2 weeks.`,
-      `Keep liquidity active for at least ${hold} weeks, checking position status weekly; capital remains at risk and each check takes about 5 minutes.`,
+      `Keep liquidity active for at least ${hold} weeks, checking position status weekly; no added capital, the position remains at risk, and each check takes about 5 minutes.`,
       `Withdraw a small test portion before closing the position; budget ${setupGas} for the exit transaction and 10 minutes to verify receipt.`,
     ],
     lending: [
       `Supply about $${amount} of a supported stable asset to the lending market on ${chain}; budget ${setupGas} for approval and deposit over 20 minutes.`,
       `Keep the supply active and review utilization and collateral settings weekly; no extra capital required, about 5 minutes per check for 3 weeks.`,
       `If supported, borrow and repay a small $10–$25 amount once to exercise both sides; allow ${setupGas} and 15 minutes, only if liquidation risk is understood.`,
-      `Maintain the position for at least ${hold} weeks and keep utilization conservative; the supplied capital stays exposed, with a 5-minute weekly review.`,
+      `Maintain the position for at least ${hold} weeks and keep utilization conservative; no added capital for the review, the supplied capital stays exposed, and each weekly review takes about 5 minutes.`,
       `Repay any debt before withdrawing a small test amount; budget ${setupGas} for transactions and 10 minutes to verify the balance.`,
     ],
     yield: [
       `Deposit about $${amount} into a listed vault or strategy on ${chain}; budget ${setupGas} for approval and entry over 20 minutes.`,
       `Check the vault's strategy and share balance once each week for 3 weeks; no added capital, about 5 minutes per review.`,
       `If the strategy supports it, make one small $10–$25 top-up or harvest; allow $2–$10 in gas and 10 minutes for the transaction.`,
-      `Leave the position active for at least ${hold} weeks while checking reported yield and withdrawal terms weekly; capital remains at risk.`,
+      `Leave the position active for at least ${hold} weeks while checking reported yield and withdrawal terms weekly; no added capital for reviews, capital remains at risk, and each weekly check takes about 5 minutes.`,
       `Request a small withdrawal before exiting completely; allow ${setupGas} for the transaction and 10 minutes to confirm settlement.`,
     ],
     perps: [
@@ -328,7 +331,7 @@ function compactUsd(value: number): string {
 }
 
 function thesis(row: BoardRow): string {
-  const change = row.change_7d === null ? '7d change unreported' : `7d change ${row.change_7d >= 0 ? '+' : ''}${(row.change_7d * 100).toFixed(1)}%`;
+  const change = row.change_7d === null ? '7d change unreported' : `7d change ${row.change_7d >= 0 ? '+' : ''}${row.change_7d.toFixed(1)}%`;
   const age = row.model.age_days === null ? 'age unreported' : `tracked ${row.model.age_days} days`;
   return `${row.category ?? 'Other'} protocol with ${compactUsd(row.tvl_usd)} TVL; ${change}; ${age}.`;
 }

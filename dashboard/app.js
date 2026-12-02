@@ -34,7 +34,7 @@
   }
   function percent(value) {
     if (value === null || value === undefined) return '—';
-    return (value > 0 ? '+' : '') + (value * 100).toFixed(1) + '%';
+    return (value > 0 ? '+' : '') + value.toFixed(1) + '%';
   }
   function ratio(value) {
     return Number(value).toFixed(3) + '×';
@@ -324,6 +324,17 @@
     title.appendChild(titleBlock);
     title.appendChild(node('span', 'detail-rank', 'RANK ' + row.rank + ' / ' + data.board_size));
     page.appendChild(title);
+    var plan = node('section', 'card plan');
+    plan.appendChild(node('h2', '', 'Field plan  /  actions, indicative costs and time'));
+    plan.appendChild(node('p', 'model-note', row.name + ' · ' + (row.category || 'Other') + ' · ' + (row.chains.join(', ') || 'chain not recorded')));
+    var list = node('ol');
+    row.farm_steps.forEach(function (step) {
+      var item = node('li');
+      item.appendChild(node('span', 'plan-text', step));
+      list.appendChild(item);
+    });
+    plan.appendChild(list);
+    page.appendChild(plan);
     var grid = node('div', 'detail-grid');
     var statsCard = node('section', 'card');
     statsCard.appendChild(node('h2', '', 'Snapshot signals'));
@@ -362,17 +373,6 @@
     valueCard.appendChild(rows);
     valueCard.appendChild(node('p', 'model-note', 'A live market-cap-to-TVL median stands in for FDV because the snapshot has no fully diluted valuations. Momentum is capped at ±' + (data.model.momentum_cap * 100).toFixed(0) + '%; age, peer evidence, chain breadth and category-level token accrual are disclosed above.'));
     grid.appendChild(valueCard);
-    var plan = node('section', 'card plan');
-    plan.appendChild(node('h2', '', 'Field plan  /  actions, indicative costs and time'));
-    plan.appendChild(node('p', 'model-note', row.name + ' · ' + (row.category || 'Other') + ' · ' + (row.chains.join(', ') || 'chain not recorded')));
-    var list = node('ol');
-    row.farm_steps.forEach(function (step) {
-      var item = node('li');
-      item.appendChild(node('span', 'plan-text', step));
-      list.appendChild(item);
-    });
-    plan.appendChild(list);
-    grid.appendChild(plan);
     page.appendChild(grid);
     return page;
   }
