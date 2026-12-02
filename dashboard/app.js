@@ -325,7 +325,7 @@
     title.appendChild(node('span', 'detail-rank', 'RANK ' + row.rank + ' / ' + data.board_size));
     page.appendChild(title);
     var plan = node('section', 'card plan');
-    plan.appendChild(node('h2', '', 'Field plan  /  actions, indicative costs and time'));
+    plan.appendChild(node('h2', '', 'Farm plan — actions, indicative costs and time'));
     plan.appendChild(node('p', 'model-note', row.name + ' · ' + (row.category || 'Other') + ' · ' + (row.chains.join(', ') || 'chain not recorded')));
     var list = node('ol');
     row.farm_steps.forEach(function (step) {

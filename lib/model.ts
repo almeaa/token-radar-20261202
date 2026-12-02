@@ -319,7 +319,7 @@ function farmSteps(p: SnapshotProtocol, age: number | null): string[] {
       `Unwind using the protocol's documented withdrawal path and verify the returned balance; budget ${setupGas} and 15 minutes.`,
     ],
   };
-  return plans[family].map((step) => `${farmContext(p)}${step}`);
+  return plans[family].map((step, index) => index === 0 ? `${farmContext(p)}${step}` : step);
 }
 
 function compactUsd(value: number): string {
